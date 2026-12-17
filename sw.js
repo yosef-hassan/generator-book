@@ -1,5 +1,5 @@
 // دفتر المولد — يخلّي التطبيق يشتغل بدون إنترنت.
-const VERSION = 'gb-v1';
+const VERSION = 'gb-v2';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'ocr.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {

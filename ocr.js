@@ -4,7 +4,15 @@
 const OCR_LIB = 'https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js';
 let ocrWorker = null, ocrLoading = null;
 
-function startCamera() { $('#camInput').click(); }
+function startCamera() {
+  const body = openSheet('صورة العداد', `
+    <button class="btn primary block" id="srcCam" style="padding:16px"><svg><use href="#i-camera"/></svg>التقط صورة الآن</button>
+    <button class="btn block mt" id="srcLib" style="padding:16px"><svg><use href="#i-image"/></svg>اختيار من الصور</button>
+    <p class="muted" style="text-align:center;margin-bottom:0">صوّر العداد من قريب وخلي الأرقام واضحة</p>`);
+  // لازم الضغط يفتح الملف مباشرة (قيود سفاري)
+  $('#srcCam', body).onclick = () => $('#camInput').click();
+  $('#srcLib', body).onclick = () => $('#pickInput').click();
+}
 $('#camInput').addEventListener('change', onPhoto);
 $('#pickInput').addEventListener('change', onPhoto);
 
