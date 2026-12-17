@@ -48,7 +48,7 @@ function cropSheet(canvas, blob) {
   const body = openSheet('حدّد الأرقام', `
     <div class="crop" id="crop"><img src="${url}"><div class="box" id="box"></div>
       <div class="h" data-c="tl"></div><div class="h" data-c="tr"></div><div class="h" data-c="bl"></div><div class="h" data-c="br"></div>
-      <div class="tip">حرّك الإطار بحيث يغطي أرقام العداد فقط</div></div>
+      <div class="tip">خلّي الإطار على الرقم الكبير بس (مش كل العداد)</div></div>
     <div id="ocrArea"><div class="progress"><i id="bar"></i></div><div class="ocr-status" id="ost"></div></div>
     <div class="row-btns mt"><button class="btn primary" id="go"><svg><use href="#i-gauge"/></svg>اقرأ الرقم</button>
       <button class="btn" id="manual">اكتبه بإيدي</button></div>
@@ -131,9 +131,18 @@ async function getWorker(progress) {
 
 /** يرجع الأرقام المرشّحة مرتّبة. */
 async function readMeter(src, sx, sy, sw, sh, progress) {
-  const worker = await getWorker(progress);
-  const variants = makeVariants(src, sx, sy, sw, sh);
   const found = {};
+  // أولاً: قارئ الشاشات الرقمية (سريع وما بيحتاج إنترنت)
+  let seg = null;
+  try { seg = sevenSeg(src, sx, sy, sw, sh); } catch (e) { console.error(e); }
+  if (seg && seg.digits >= 4) {
+    const t = seg.text.replace(/^0+(?=\d)/, '');
+    found[t] = { text: t, value: parseFloat(t), hits: seg.bad === 0 ? 5 : 2, why: seg.bad === 0 ? 'شاشة رقمية' : '' };
+  }
+  let worker;
+  try { worker = await getWorker(progress); }
+  catch (e) { if (Object.keys(found).length) return rankCandidates(Object.values(found), C.last ? C.last.value : 0, C.expected); throw e; }
+  const variants = makeVariants(src, sx, sy, sw, sh);
   for (let i = 0; i < variants.length; i++) {
     progress(0.38 + 0.6 * i / variants.length, 'جاري قراءة الرقم… ' + (i + 1) + '/' + variants.length);
     const { data } = await worker.recognize(variants[i]);
@@ -183,6 +192,168 @@ function extractNumbers(text) {
   return out;
 }
 
+// ---------------------------------------------------------------- قارئ أرقام الشاشات (7 مقاطع)
+// يلاقي مقاطع الأرقام بالصورة، يجمّعها لأرقام، ويفحص أي مقاطع من السبعة شغّالة.
+const SEG_DIGITS = { abcdef: '0', bc: '1', abdeg: '2', abcdg: '3', bcfg: '4', acdfg: '5', acdefg: '6', cdefg: '6', abc: '7', abcf: '7', abcdefg: '8', abcdfg: '9', abcfg: '9' };
+
+function sevenSeg(src, sx, sy, sw, sh) {
+  const s = Math.min(360 / sh, 1800 / sw, 6);
+  const w = Math.max(16, Math.round(sw * s)), h = Math.max(16, Math.round(sh * s));
+  const c = document.createElement('canvas'); c.width = w; c.height = h;
+  const ctx = c.getContext('2d', { willReadFrequently: true });
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(src, sx, sy, sw, sh, 0, 0, w, h);
+  const px = ctx.getImageData(0, 0, w, h).data;
+  const g = new Float32Array(w * h);
+  for (let i = 0, j = 0; i < g.length; i++, j += 4) g[i] = px[j] * .3 + px[j + 1] * .59 + px[j + 2] * .11;
+  const results = [];
+  for (const dark of [true, false]) {           // أرقام غامقة على خلفية فاتحة (الأشيع) أو العكس
+    const ink = adaptiveInk(g, w, h, dark);
+    const r = decodeSegments(ink, w, h);
+    if (r) results.push(r);
+  }
+  results.sort((a, b) => a.bad - b.bad || b.digits - a.digits);
+  return results[0] || null;
+}
+
+/** حبر = أغمق (أو أفتح) من متوسط ما حوله بفرق واضح — بيتحمّل الإضاءة غير المتساوية. */
+function adaptiveInk(g, w, h, dark) {
+  const I = new Float64Array((w + 1) * (h + 1));
+  for (let y = 0; y < h; y++) { let row = 0; for (let x = 0; x < w; x++) { row += g[y * w + x]; I[(y + 1) * (w + 1) + x + 1] = I[y * (w + 1) + x + 1] + row; } }
+  let mn = 255, mx = 0; for (const v of g) { if (v < mn) mn = v; if (v > mx) mx = v; }
+  const C = Math.max(6, (mx - mn) * 0.1), r = Math.max(6, Math.round(h / 5));
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(h, y + r + 1);
+    for (let x = 0; x < w; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(w, x + r + 1);
+      const mean = (I[y1 * (w + 1) + x1] - I[y0 * (w + 1) + x1] - I[y1 * (w + 1) + x0] + I[y0 * (w + 1) + x0]) / ((x1 - x0) * (y1 - y0));
+      const v = g[y * w + x];
+      out[y * w + x] = dark ? (v < mean - C ? 1 : 0) : (v > mean + C ? 1 : 0);
+    }
+  }
+  return out;
+}
+
+function components(ink, w, h) {
+  const lab = new Int32Array(w * h), comps = [], stack = [];
+  for (let i = 0; i < ink.length; i++) {
+    if (!ink[i] || lab[i]) continue;
+    const id = comps.length + 1, cm = { x0: w, y0: h, x1: 0, y1: 0, n: 0 };
+    lab[i] = id; stack.push(i);
+    while (stack.length) {
+      const p = stack.pop(), x = p % w, y = (p - x) / w;
+      cm.n++; if (x < cm.x0) cm.x0 = x; if (x > cm.x1) cm.x1 = x; if (y < cm.y0) cm.y0 = y; if (y > cm.y1) cm.y1 = y;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const xx = x + dx, yy = y + dy; if (xx < 0 || yy < 0 || xx >= w || yy >= h) continue;
+        const q = yy * w + xx; if (ink[q] && !lab[q]) { lab[q] = id; stack.push(q); }
+      }
+    }
+    comps.push(cm);
+  }
+  return comps;
+}
+
+function decodeSegments(ink, w, h) {
+  const minN = Math.max(8, (h / 40) * (h / 40));
+  // نتجاهل الأشياء اللي لامسة حافة الإطار (غالباً إطار الشاشة نفسه)
+  const allComps = components(ink, w, h);
+  let comps = allComps.filter(c => c.n >= minN && !(c.x1 - c.x0 > w * 0.6) && !(c.y1 - c.y0 > h * 0.95));
+  if (!comps.length) return null;
+  // تجميع المقاطع المتراكبة أفقياً والقريبة عمودياً في أرقام
+  // سماكة الخط: الفراغ بين مقاطع نفس الرقم صغير بالنسبة إلها
+  const thick = comps.map(c => Math.min(c.x1 - c.x0, c.y1 - c.y0) + 1).sort((a, b) => a - b)[comps.length >> 1];
+  const maxGap = Math.max(3, thick * 1.5);
+  let groups = comps.map(c => Object.assign({ parts: 1 }, c));
+  let merged = true;
+  while (merged) {
+    merged = false;
+    outer: for (let i = 0; i < groups.length; i++) for (let j = i + 1; j < groups.length; j++) {
+      const a = groups[i], b = groups[j];
+      const ov = Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0), narrow = Math.min(a.x1 - a.x0, b.x1 - b.x0) + 1;
+      const gap = Math.max(a.y0, b.y0) - Math.min(a.y1, b.y1), tall = Math.max(a.y1 - a.y0, b.y1 - b.y0) + 1;
+      // أو مقطعين بيلتقوا عند زاوية (واحد أفقي وواحد عمودي، الفراغ بينهم أقل من سماكة الخط)
+      const big = g => Math.max(g.x1 - g.x0, g.y1 - g.y0) + 1 > thick * 2.2;   // مش نقطة
+      const corner = big(a) && big(b) && a.parts + b.parts <= 8 && -ov < thick && gap < thick &&
+        ((a.x1 - a.x0 > a.y1 - a.y0) !== (b.x1 - b.x0 > b.y1 - b.y0) || a.parts > 1 || b.parts > 1);
+      if ((ov > narrow * 0.25 && gap < Math.min(maxGap, tall * 0.35)) || corner) {
+        groups[i] = { x0: Math.min(a.x0, b.x0), y0: Math.min(a.y0, b.y0), x1: Math.max(a.x1, b.x1), y1: Math.max(a.y1, b.y1), n: a.n + b.n, parts: a.parts + b.parts };
+        groups.splice(j, 1); merged = true; break outer;
+      }
+    }
+  }
+  // ارتفاع الأرقام: نجرّب كل ارتفاع بتشترك فيه 3 مجموعات أو أكثر (الرقم الكبير، 1.8.0، …) ونختار أفضل قراءة
+  const small = allComps.filter(c => c.n >= 3);
+  const hs = groups.map(g => g.y1 - g.y0 + 1), tried = [];
+  let best = null;
+  for (const hh of hs.slice().sort((x, y) => y - x)) {
+    if (hh < h * 0.1 || tried.some(t => hh >= t * 0.85 && hh <= t * 1.15)) continue;
+    tried.push(hh);
+    if (hs.filter(x => x >= hh * 0.8 && x <= hh * 1.2).length < 3) continue;
+    const r = readRow(groups, small, ink, w, h, hh);
+    if (!r) continue;
+    // الأفضل: بلا أخطاء، أرقام أكثر، والأرقام الأكبر (رقم العداد الرئيسي هو الأكبر)
+    const score = r.digits * 2 - r.bad * 3 + hh / h;
+    if (!best || score > best.score) { best = r; best.score = score; }
+  }
+  return best;
+}
+
+function readRow(groups, small, ink, w, h, Hm) {
+  let digits = groups.filter(g => { const hh = g.y1 - g.y0 + 1; return hh >= Hm * 0.8 && hh <= Hm * 1.2; });
+  if (digits.length < 3) return null;
+  // الأرقام لازم تكون بنفس السطر
+  const mid = digits.map(g => (g.y0 + g.y1) / 2).sort((a, b) => a - b)[digits.length >> 1];
+  digits = digits.filter(g => Math.abs((g.y0 + g.y1) / 2 - mid) < Hm * 0.25 && (g.x1 - g.x0 + 1) < Hm * 1.1);
+  if (digits.length < 3) return null;
+  digits.sort((a, b) => a.x0 - b.x0);
+  // سطر واحد متصل: نشيل اللي بعيد كثير عن جيرانه
+  const step = Hm * 1.3;
+  let runs = [[digits[0]]];
+  for (let i = 1; i < digits.length; i++) { if (digits[i].x0 - digits[i - 1].x1 > step) runs.push([]); runs[runs.length - 1].push(digits[i]); }
+  digits = runs.sort((a, b) => b.length - a.length)[0];
+  if (digits.length < 3) return null;
+  const top = Math.min(...digits.map(g => g.y0)), bottom = Math.max(...digits.map(g => g.y1)), H = bottom - top + 1;
+  const wide = digits.map(g => g.x1 - g.x0 + 1).filter(x => x > H * 0.3).sort((a, b) => a - b);
+  const Wd = wide.length ? wide[wide.length >> 1] : H * 0.55;
+  // النقطة العشرية: شي صغير تحت جنب آخر السطر وبين رقمين
+  const dots = small.filter(g => g.y1 - g.y0 + 1 < H * 0.22 && g.x1 - g.x0 + 1 < H * 0.22 && g.y1 - g.y0 + 1 > H * 0.03 && g.y1 > bottom - H * 0.2 && g.y1 < bottom + H * 0.15
+    && g.x0 > digits[0].x0 && g.x1 < digits[digits.length - 1].x1);
+
+  let text = '', bad = 0;
+  digits.forEach((d, i) => {
+    const dw = d.x1 - d.x0 + 1;
+    let ch;
+    if (dw < Wd * 0.5) ch = '1';
+    else {
+      // صندوق الرقم: نفس عرض الأرقام العادية وارتفاع السطر
+      const x0 = d.x1 - Wd + 1, y0 = top;
+      const frac = (fx0, fx1, fy0, fy1) => {
+        let n = 0, t = 0;
+        for (let y = Math.round(y0 + fy0 * H); y < Math.round(y0 + fy1 * H); y++)
+          for (let x = Math.round(x0 + fx0 * Wd); x < Math.round(x0 + fx1 * Wd); x++) { if (x < 0 || x >= w || y < 0 || y >= h) continue; t++; n += ink[y * w + x]; }
+        return t ? n / t : 0;
+      };
+      const f = {
+        a: frac(0.3, 0.7, 0, 0.14), g: frac(0.3, 0.7, 0.43, 0.57), d: frac(0.3, 0.7, 0.86, 1),
+        f: frac(0, 0.3, 0.15, 0.4), b: frac(0.7, 1, 0.15, 0.4), e: frac(0, 0.3, 0.6, 0.85), c: frac(0.7, 1, 0.6, 0.85),
+      };
+      const mx = Math.max(...Object.values(f));
+      const on = 'abcdefg'.split('').filter(k => f[k] > Math.max(0.1, mx * 0.3)).join('');
+      ch = SEG_DIGITS[on];
+      if (!ch) {
+        // أقرب رقم (أقل عدد مقاطع مختلفة)
+        let bestD = null, bd = 9;
+        for (const k in SEG_DIGITS) { let dd = 0; for (const s of 'abcdefg') if (k.includes(s) !== on.includes(s)) dd++; if (dd < bd) { bd = dd; bestD = SEG_DIGITS[k]; } }
+        ch = bestD; bad += bd;
+      }
+    }
+    text += ch;
+    if (i < digits.length - 1 && dots.some(p => p.x0 >= d.x1 - H * 0.1 && p.x1 <= digits[i + 1].x0 + H * 0.1)) text += '.';
+  });
+  if (text.split('.').length > 2) text = text.replace(/\.(?=.*\.)/g, '');
+  return { text, bad, digits: digits.length };
+}
 // ---------------------------------------------------------------- معالجة الصورة
 /** نسخ من الجزء المحدد: رمادي، أبيض/أسود، وتسميك الخطوط لعدادات الأرقام المقطّعة. */
 function makeVariants(src, sx, sy, sw, sh) {

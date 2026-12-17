@@ -1,5 +1,5 @@
 // دفتر المولد — يخلّي التطبيق يشتغل بدون إنترنت.
-const VERSION = 'gb-v3';
+const VERSION = 'gb-v4';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'ocr.js', 'manifest.webmanifest', 'meter-icon-180.png', 'meter-icon-192.png', 'meter-icon-512.png'];
 
 self.addEventListener('install', e => {

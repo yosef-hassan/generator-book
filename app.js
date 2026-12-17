@@ -4,7 +4,7 @@
 // ================================================================ أدوات عامة
 const $ = (s, r = document) => r.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const MONTHS = ['كانون الثاني', 'شباط', 'آذار', 'نيسان', 'أيار', 'حزيران', 'تموز', 'آب', 'أيلول', 'تشرين الأول', 'تشرين الثاني', 'كانون الأول'];
+const MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 const pad = n => String(n).padStart(2, '0');
 const todayStr = () => { const t = new Date(); return t.getFullYear() + '-' + pad(t.getMonth() + 1) + '-' + pad(t.getDate()); };
 const dayNum = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
@@ -177,7 +177,7 @@ function homeHtml() {
     <div style="flex:1"><div class="d">آخر قراءة للعداد</div>`;
   if (!L) h += `<div class="v">—</div><div class="d">صوّر العداد أو اكتب الرقم كأول قراءة</div></div></div>`;
   else {
-    h += `<div class="v">${N(fmt(L.value, 2))}</div><div class="d">${dateText(L.date)} · ${ago(C.daysSince)}</div></div>
+    h += `<div class="v">${N(fmt(L.value, 3))}</div><div class="d">${dateText(L.date)} · ${ago(C.daysSince)}</div></div>
       <button class="icon-btn" data-act="add"><svg><use href="#i-plus"/></svg></button></div>`;
     if (C.estSince > 0) h += `<div class="est">منذ آخر قراءة استهلكت تقريباً ${kH(C.estSince)} ≈ ${mH(C.estSince * C.price)} (تقدير)</div>`;
   }
@@ -226,7 +226,7 @@ function bars(count, cost) {
     const fill = cur ? 'var(--amber)' : v > 0 ? 'color-mix(in srgb, var(--amber) 55%, transparent)' : 'var(--s3)';
     s += `<rect x="${x}" y="${top0 + ph - bh}" width="${bw}" height="${bh}" rx="6" fill="${fill}"/>`;
     if (v > 0) s += `<text class="v ${cur ? 'cur' : ''}" x="${x + bw / 2}" y="${top0 + ph - bh - 5}" text-anchor="middle">${fmt(v, v >= 100 ? 0 : 1)}</text>`;
-    s += `<text class="${cur ? 'cur' : ''}" x="${x + bw / 2}" y="${H - 5}" text-anchor="middle">${MONTHS[+k.slice(5) - 1].replace('كانون ', 'ك').replace('تشرين ', 'ت')}</text>`;
+    s += `<text class="${cur ? 'cur' : ''}" x="${x + bw / 2}" y="${H - 5}" text-anchor="middle">${MONTHS[+k.slice(5) - 1]}</text>`;
   });
   return s + '</svg>';
 }
@@ -242,7 +242,7 @@ function readingsHtml() {
     const r = D.readings[i], p = i > 0 ? C.periods[i - 1] : null;
     h += `<div class="item" data-act="reading" data-id="${r.id}">
       <div class="ic" ${r.photo ? 'data-photo="' + r.id + '"' : ''}><svg><use href="#i-gauge"/></svg></div>
-      <div class="main"><div class="t1">${N(fmt(r.value, 2))}</div><div class="t2">${dateText(r.date)}</div></div>
+      <div class="main"><div class="t1">${N(fmt(r.value, 3))}</div><div class="t2">${dateText(r.date)}</div></div>
       <div class="end">${p ? `<div class="t1 plus">${N('+' + fmt(p.kwh, p.kwh >= 100 ? 0 : 1)) + ' ك.و.س'}${p.reset ? ' *' : ''}</div><div class="t2">${mH(p.cost)} · ${N(fmt(p.days, 1))} يوم</div>` : '<div class="t2">أول قراءة</div>'}</div></div>`;
   }
   return h + '</div>';
@@ -356,7 +356,7 @@ function toast(msg) { const t = $('#toast'); t.textContent = msg; t.classList.ad
 function readingSheet(opts) {
   const body = openSheet('قراءة جديدة', `
     ${opts.photoUrl ? `<img class="photo-full" src="${opts.photoUrl}" style="max-height:150px;object-fit:cover;margin-bottom:12px">` : ''}
-    ${opts.candidates && opts.candidates.length ? `<div class="muted">الأرقام اللي لقيتها بالصورة، اختار الصحيح:</div><div class="cands" id="cands">${opts.candidates.map((c, i) => `<button class="cand ${i === 0 ? 'on' : ''}" data-v="${c.value}">${fmt(c.value, 2)}${c.why ? `<small>${c.why}</small>` : c.plausible ? '<small>منطقي ✓</small>' : ''}</button>`).join('')}</div>` : ''}
+    ${opts.candidates && opts.candidates.length ? `<div class="muted">الأرقام اللي لقيتها بالصورة، اختار الصحيح:</div><div class="cands" id="cands">${opts.candidates.map((c, i) => `<button class="cand ${i === 0 ? 'on' : ''}" data-v="${c.value}">${esc(c.text)}${c.why ? `<small>${c.why}</small>` : c.plausible ? '<small>منطقي ✓</small>' : ''}</button>`).join('')}</div>` : ''}
     <div class="field"><label>رقم العداد</label><input class="inp big" id="rv" inputmode="decimal" placeholder="0" value="${opts.value ? opts.value : ''}"></div>
     <div class="preview" id="rp"></div>
     <div class="field"><label>التاريخ</label><input class="inp" id="rd" type="date" value="${todayStr()}" max="${todayStr()}"></div>
@@ -366,9 +366,9 @@ function readingSheet(opts) {
     const v = toNum(rv.value), L = C.last;
     rp.className = 'preview';
     if (!L) { rp.textContent = 'هذه أول قراءة: الحساب بيبدأ من القراءة الثانية.'; return; }
-    if (!v) { rp.textContent = 'آخر قراءة ' + fmt(L.value, 2) + (C.expected > L.value ? ' · المتوقع الآن حوالي ' + fmt(C.expected, 0) : ''); return; }
+    if (!v) { rp.textContent = 'آخر قراءة ' + fmt(L.value, 3) + (C.expected > L.value ? ' · المتوقع الآن حوالي ' + fmt(C.expected, 0) : ''); return; }
     const d = v - L.value;
-    if (d < 0) { rp.textContent = 'الرقم أقل من آخر قراءة (' + fmt(L.value, 2) + '). تأكد منه.'; rp.className = 'preview bad'; return; }
+    if (d < 0) { rp.textContent = 'الرقم أقل من آخر قراءة (' + fmt(L.value, 3) + '). تأكد منه.'; rp.className = 'preview bad'; return; }
     rp.innerHTML = 'استهلاك منذ آخر قراءة: ' + kH(d) + ' ≈ ' + mH(d * C.price);
     rp.className = 'preview good';
   };
@@ -385,7 +385,7 @@ function readingSheet(opts) {
     if (!v) return toast('اكتب رقم العداد');
     if (!/^\d{4}-\d\d-\d\d$/.test(d)) return toast('التاريخ غير صحيح');
     const prev = D.readings.filter(r => r.date <= d).pop();
-    if (prev && v < prev.value && !confirm('الرقم أقل من القراءة السابقة (' + fmt(prev.value, 2) + ').\nإذا تبدّل العداد اضغط موافق، وإذا كان خطأ اضغط إلغاء وصحّحه.')) return;
+    if (prev && v < prev.value && !confirm('الرقم أقل من القراءة السابقة (' + fmt(prev.value, 3) + ').\nإذا تبدّل العداد اضغط موافق، وإذا كان خطأ اضغط إلغاء وصحّحه.')) return;
     const r = { id: uid(), date: d, value: v };
     if (opts.photo) { try { await Photos.put(r.id, opts.photo); r.photo = true; } catch (e) { } }
     D.readings.push(r); save(); closeSheet(); toast('تم حفظ القراءة ✓');
@@ -397,14 +397,14 @@ function readingDetails(id) {
   const i = D.readings.indexOf(r), p = i > 0 ? C.periods[i - 1] : null;
   const body = openSheet(dateText(r.date), `
     <div id="ph"></div>
-    <div class="list"><div class="item"><div class="main">القراءة</div><div class="end t1">${N(fmt(r.value, 2))}</div></div>
+    <div class="list"><div class="item"><div class="main">القراءة</div><div class="end t1">${N(fmt(r.value, 3))}</div></div>
     ${p ? `<div class="item"><div class="main">الاستهلاك</div><div class="end t1">${kH(p.kwh)}</div></div>
     <div class="item"><div class="main">المدة</div><div class="end">${N(fmt(p.days, 1))} يوم · ${kH(p.perDay)} باليوم</div></div>
     <div class="item"><div class="main">التكلفة</div><div class="end t1">${mH(p.cost)} <span class="muted">(${mH(p.price)} للكيلو)</span></div></div>` : '<div class="item"><div class="main muted">أول قراءة</div></div>'}</div>
     <button class="btn danger block" id="del"><svg><use href="#i-trash"/></svg>حذف القراءة</button>`);
   if (r.photo) Photos.url(r.id).then(u => { if (u) $('#ph', body).innerHTML = `<img class="photo-full" src="${u}" style="margin-bottom:12px">`; });
   $('#del', body).onclick = () => {
-    if (!confirm('حذف قراءة ' + dateText(r.date) + ' (' + fmt(r.value, 2) + ')؟')) return;
+    if (!confirm('حذف قراءة ' + dateText(r.date) + ' (' + fmt(r.value, 3) + ')؟')) return;
     D.readings.splice(D.readings.indexOf(r), 1);
     if (r.photo) Photos.del(r.id);
     save(); closeSheet(); toast('تم الحذف');
@@ -450,7 +450,7 @@ function compareSheet() {
     }
     if (r && C.last) {
       const d = r - C.last.value;
-      h += `<div class="muted" style="margin-top:8px">قراءته ${d >= 0 ? 'أعلى' : 'أقل'} من آخر قراءة عندك (${N(fmt(C.last.value, 2))}) بـ ${kH(Math.abs(d))}. ${d > 0 ? 'إذا قراءته أحدث، سجّلها كقراءة جديدة.' : ''}</div>`;
+      h += `<div class="muted" style="margin-top:8px">قراءته ${d >= 0 ? 'أعلى' : 'أقل'} من آخر قراءة عندك (${N(fmt(C.last.value, 3))}) بـ ${kH(Math.abs(d))}. ${d > 0 ? 'إذا قراءته أحدث، سجّلها كقراءة جديدة.' : ''}</div>`;
     }
     $('#cres', body).innerHTML = h;
   };
@@ -461,7 +461,7 @@ function compareSheet() {
 function summaryText() {
   const L = C.last, lp = C.periods[C.periods.length - 1], cur = D.settings.currency;
   const lines = ['دفتر المولد — كشف حساب', 'التاريخ: ' + dateText(todayStr()), ''];
-  if (L) lines.push('آخر قراءة للعداد: ' + fmt(L.value, 2) + ' (' + dateText(L.date) + ')');
+  if (L) lines.push('آخر قراءة للعداد: ' + fmt(L.value, 3) + ' (' + dateText(L.date) + ')');
   if (lp) lines.push('استهلاك آخر فترة: ' + fmt(lp.kwh, 1) + ' ك.و.س × ' + fmt(lp.price) + ' = ' + fmt(lp.cost) + ' ' + cur);
   lines.push('مجموع الاستهلاك: ' + fmt(C.totalKwh, 1) + ' ك.و.س = ' + fmt(C.totalDue) + ' ' + cur);
   lines.push('المدفوع: ' + fmt(C.totalPaid) + ' ' + cur);
