@@ -1,6 +1,6 @@
 // دفتر المولد — يخلّي التطبيق يشتغل بدون إنترنت.
-const VERSION = 'gb-v2';
-const FILES = ['./', 'index.html', 'style.css', 'app.js', 'ocr.js', 'manifest.webmanifest', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const VERSION = 'gb-v3';
+const FILES = ['./', 'index.html', 'style.css', 'app.js', 'ocr.js', 'manifest.webmanifest', 'meter-icon-180.png', 'meter-icon-192.png', 'meter-icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));
