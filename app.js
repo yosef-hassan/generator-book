@@ -18,17 +18,17 @@ function ago(days) { return days <= 0 ? 'اليوم' : days === 1 ? 'أمس' : d
 
 // ================================================================ التخزين
 const KEY = 'generator-book-v1';
-const DEFAULTS = { readings: [], payments: [], prices: [], appliances: null, settings: { currency: '₪', reminderDays: 7, unusualPercent: 30, monthlyBudget: 0, theme: 0 } };
+const DEFAULTS = { readings: [], payments: [], prices: [], deleted: [], appliances: null, settings: { currency: '₪', reminderDays: 7, unusualPercent: 30, monthlyBudget: 0, theme: 0, t: 0 } };
 let D = load();
 
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(KEY));
-    if (d && d.readings) { d.settings = Object.assign({}, DEFAULTS.settings, d.settings); return d; }
+    if (d && d.readings) { d.settings = Object.assign({}, DEFAULTS.settings, d.settings); d.deleted = d.deleted || []; d.prices.forEach(p => { if (!p.t) p.t = 1; }); return d; }
   } catch (e) { }
   return JSON.parse(JSON.stringify(DEFAULTS));
 }
-function save() { localStorage.setItem(KEY, JSON.stringify(D)); C = calc(); render(); }
+function save(noSync) { localStorage.setItem(KEY, JSON.stringify(D)); C = calc(); render(); if (!noSync && window.scheduleSync) scheduleSync(); }
 
 // الصور في IndexedDB (أكبر من localStorage)
 const Photos = (() => {
@@ -43,7 +43,13 @@ const Photos = (() => {
   return {
     put: (id, blob) => { delete urls[id]; return tx('readwrite', s => s.put(blob, id)); },
     del: id => { delete urls[id]; return tx('readwrite', s => s.delete(id)); },
-    url: async id => { if (urls[id]) return urls[id]; const b = await tx('readonly', s => s.get(id)); return b ? (urls[id] = URL.createObjectURL(b)) : null; },
+    get: id => tx('readonly', s => s.get(id)),
+    url: async id => {
+      if (urls[id]) return urls[id];
+      let b = await tx('readonly', s => s.get(id));
+      if (!b && window.fetchRemotePhoto) { b = await fetchRemotePhoto(id); if (b) await tx('readwrite', s => s.put(b, id)); }
+      return b ? (urls[id] = URL.createObjectURL(b)) : null;
+    },
   };
 })();
 
@@ -134,9 +140,9 @@ function unusualJump() {
 }
 
 const money = v => fmt(v) + (D.settings.currency ? ' ' + D.settings.currency : '');
-const kwh = v => fmt(v, v >= 100 ? 0 : 1) + ' ك.و.س';
+const kwh = v => fmt(v, v >= 100 ? 0 : 1) + ' كيلو';
 const mH = v => N(fmt(v)) + (D.settings.currency ? ' ' + esc(D.settings.currency) : '');
-const kH = v => N(fmt(v, v >= 100 ? 0 : 1)) + ' ك.و.س';
+const kH = v => N(fmt(v, v >= 100 ? 0 : 1)) + ' كيلو';
 
 // ================================================================ التنقّل والعرض
 let tab = 'home';
@@ -188,7 +194,7 @@ function homeHtml() {
     ${kpi('#i-chart', 'var(--blue)', 'هذا الشهر', mH(mv[1]), kwh(mv[0]))}
     ${kpi('#i-clock', 'var(--violet)', 'المتوقع للشهر', C.avg > 0 ? mH(fc) : '—', bud > 0 && C.avg > 0 ? (fc > bud ? 'أعلى من ميزانيتك' : 'ضمن ميزانيتك') : 'بنفس المعدل', bud > 0 && fc > bud)}
     ${kpi('#i-gauge', 'var(--good)', 'المعدل اليومي', C.avg > 0 ? kH(C.avg) : '—', C.avg > 0 ? '≈ ' + money(C.avg * C.price) + ' باليوم' : 'بعد قراءتين')}
-    ${kpi('#i-tag', 'var(--amber)', 'سعر الكيلو', C.price > 0 ? mH(C.price) : '—', C.price > 0 ? 'للكيلوواط ساعة' : 'حدّده من المزيد', !(C.price > 0))}
+    ${kpi('#i-tag', 'var(--amber)', 'سعر الكيلو', C.price > 0 ? mH(C.price) : '—', C.price > 0 ? 'للكيلو' : 'حدّده من المزيد', !(C.price > 0))}
   </div>`;
 
   h += `<div class="card"><h3><svg><use href="#i-chart"/></svg><span class="grow">تكلفة آخر 6 أشهر</span><button class="link" data-act="report">التقرير الكامل</button></h3>${bars(6, true)}</div>`;
@@ -243,7 +249,7 @@ function readingsHtml() {
     h += `<div class="item" data-act="reading" data-id="${r.id}">
       <div class="ic" ${r.photo ? 'data-photo="' + r.id + '"' : ''}><svg><use href="#i-gauge"/></svg></div>
       <div class="main"><div class="t1">${N(fmt(r.value, 3))}</div><div class="t2">${dateText(r.date)}</div></div>
-      <div class="end">${p ? `<div class="t1 plus">${N('+' + fmt(p.kwh, p.kwh >= 100 ? 0 : 1)) + ' ك.و.س'}${p.reset ? ' *' : ''}</div><div class="t2">${mH(p.cost)} · ${N(fmt(p.days, 1))} يوم</div>` : '<div class="t2">أول قراءة</div>'}</div></div>`;
+      <div class="end">${p ? `<div class="t1 plus">${N('+' + fmt(p.kwh, p.kwh >= 100 ? 0 : 1)) + ' كيلو'}${p.reset ? ' *' : ''}</div><div class="t2">${mH(p.cost)} · ${N(fmt(p.days, 1))} يوم</div>` : '<div class="t2">أول قراءة</div>'}</div></div>`;
   }
   return h + '</div>';
 }
@@ -277,7 +283,7 @@ function reportMonths() {
   return Math.max(6, Math.min(12, (t.getFullYear() - y) * 12 + t.getMonth() + 1 - m + 1));
 }
 function reportHtml() {
-  let h = `<div class="card"><h3><span class="grow">الاستهلاك حسب الشهر</span><span class="seg"><button class="${repCost ? 'on' : ''}" data-act="repcost">التكلفة</button><button class="${repCost ? '' : 'on'}" data-act="repkwh">ك.و.س</button></span></h3>${bars(reportMonths(), repCost)}</div>`;
+  let h = `<div class="card"><h3><span class="grow">الاستهلاك حسب الشهر</span><span class="seg"><button class="${repCost ? 'on' : ''}" data-act="repcost">التكلفة</button><button class="${repCost ? '' : 'on'}" data-act="repkwh">كيلو</button></span></h3>${bars(reportMonths(), repCost)}</div>`;
   const ks = Object.keys(C.monthly).sort().reverse();
   h += `<div class="card"><table class="t"><tr><th>الشهر</th><th>الاستهلاك</th><th>التكلفة</th><th>المدفوع</th></tr>`;
   if (!ks.length) h += `<tr><td colspan="4" class="muted">لا توجد بيانات بعد</td></tr>`;
@@ -306,11 +312,12 @@ function moreHtml() {
   h += it('unusual', '#i-warn', 'var(--bad)', 'تنبيه الاستهلاك غير المعتاد', N(s.unusualPercent + '%'));
   h += it('theme', '#i-moon', 'var(--violet)', 'المظهر', ['داكن', 'فاتح', 'حسب الجوال'][s.theme]);
   h += '</div><div class="section-head"><b>النسخ والربط</b></div><div class="list settings">';
+  h += it('sync', '#i-upload', 'var(--amber)', 'المزامنة مع الكمبيوتر', `<span data-sync-status>${syncStatusText()}</span>`);
   h += it('export', '#i-save', 'var(--good)', 'حفظ نسخة احتياطية', '');
   h += it('import', '#i-upload', 'var(--blue)', 'استيراد نسخة (من الآيفون أو الويندوز)', '');
   h += '</div>';
   if (!isStandalone()) h += `<div class="card install"><svg><use href="#i-phone"/></svg><div><b>ثبّته على الشاشة الرئيسية</b><div class="muted">من Safari: اضغط زر المشاركة <svg style="width:16px;height:16px;vertical-align:-3px"><use href="#i-share"/></svg> ثم «إضافة إلى الشاشة الرئيسية». هيك بيفتح زي التطبيق وبتضل بياناتك محفوظة.</div></div></div>`;
-  h += `<p class="muted" style="text-align:center">بياناتك محفوظة على هذا الجوال فقط · احفظ نسخة احتياطية كل فترة</p>`;
+  h += `<p class="muted" style="text-align:center">${syncReady() ? 'بياناتك محفوظة على هذا الجوال وعلى مستودعك الخاص' : 'بياناتك محفوظة على هذا الجوال فقط · احفظ نسخة احتياطية كل فترة'}</p>`;
   return h;
 }
 const isStandalone = () => window.navigator.standalone || matchMedia('(display-mode: standalone)').matches;
@@ -323,7 +330,7 @@ document.addEventListener('click', e => {
     close: closeSheet, camera: startCamera, add: () => readingSheet({}), pay: paymentSheet, report: () => go('report'),
     repcost: () => { repCost = true; render(); }, repkwh: () => { repCost = false; render(); },
     reading: () => readingDetails(id), delpay: () => delPayment(id), share: shareSummary, compare: compareSheet,
-    price: priceSheet, appliances: appliancesSheet, export: exportData, import: () => $('#importInput').click(),
+    price: priceSheet, appliances: appliancesSheet, export: exportData, sync: syncSheet, import: () => $('#importInput').click(),
     currency: () => askSetting('العملة', 'currency', 'text', 'مثل: ₪ أو $'),
     budget: () => askSetting('ميزانية الشهر', 'monthlyBudget', 'num', 'بتظهر مقارنة مع المتوقع. 0 = بدون'),
     reminder: () => askSetting('تذكير بالقراءة كل (أيام)', 'reminderDays', 'num', ''),
@@ -405,8 +412,8 @@ function readingDetails(id) {
   if (r.photo) Photos.url(r.id).then(u => { if (u) $('#ph', body).innerHTML = `<img class="photo-full" src="${u}" style="margin-bottom:12px">`; });
   $('#del', body).onclick = () => {
     if (!confirm('حذف قراءة ' + dateText(r.date) + ' (' + fmt(r.value, 3) + ')؟')) return;
-    D.readings.splice(D.readings.indexOf(r), 1);
-    if (r.photo) Photos.del(r.id);
+    D.readings.splice(D.readings.indexOf(r), 1); D.deleted.push(r.id);
+    if (r.photo) { Photos.del(r.id); if (window.deleteRemotePhoto) deleteRemotePhoto(r.id); }
     save(); closeSheet(); toast('تم الحذف');
   };
 }
@@ -430,7 +437,7 @@ function paymentSheet() {
 function delPayment(id) {
   const p = D.payments.find(x => x.id === id); if (!p) return;
   if (!confirm('حذف دفعة ' + money(p.amount) + ' بتاريخ ' + dateText(p.date) + '؟')) return;
-  D.payments.splice(D.payments.indexOf(p), 1); save();
+  D.payments.splice(D.payments.indexOf(p), 1); D.deleted.push(p.id); save();
 }
 
 // ---------------------------------------------------------------- مقارنة مع فاتورة صاحب المولد
@@ -462,8 +469,8 @@ function summaryText() {
   const L = C.last, lp = C.periods[C.periods.length - 1], cur = D.settings.currency;
   const lines = ['دفتر المولد — كشف حساب', 'التاريخ: ' + dateText(todayStr()), ''];
   if (L) lines.push('آخر قراءة للعداد: ' + fmt(L.value, 3) + ' (' + dateText(L.date) + ')');
-  if (lp) lines.push('استهلاك آخر فترة: ' + fmt(lp.kwh, 1) + ' ك.و.س × ' + fmt(lp.price) + ' = ' + fmt(lp.cost) + ' ' + cur);
-  lines.push('مجموع الاستهلاك: ' + fmt(C.totalKwh, 1) + ' ك.و.س = ' + fmt(C.totalDue) + ' ' + cur);
+  if (lp) lines.push('استهلاك آخر فترة: ' + fmt(lp.kwh, 1) + ' كيلو × ' + fmt(lp.price) + ' = ' + fmt(lp.cost) + ' ' + cur);
+  lines.push('مجموع الاستهلاك: ' + fmt(C.totalKwh, 1) + ' كيلو = ' + fmt(C.totalDue) + ' ' + cur);
   lines.push('المدفوع: ' + fmt(C.totalPaid) + ' ' + cur);
   lines.push(C.balance >= 0 ? 'الباقي: ' + fmt(C.balance) + ' ' + cur : 'رصيد لي: ' + fmt(-C.balance) + ' ' + cur);
   return lines.join('\n');
@@ -483,6 +490,7 @@ function askSetting(title, key, type, hint) {
     const v = $('#sv', body).value.trim();
     D.settings[key] = type === 'num' ? toNum(v) : v;
     if (key === 'reminderDays' && D.settings[key] < 1) D.settings[key] = 1;
+    D.settings.t = Date.now();
     save(); closeSheet();
   };
 }
@@ -490,7 +498,7 @@ function askSetting(title, key, type, hint) {
 function priceSheet() {
   const first = !D.prices.length;
   const body = openSheet('سعر الكيلو', `
-    <p class="muted" style="margin-top:0">السعر اللي بياخده صاحب المولد عن كل كيلوواط ساعة. إذا تغيّر، أضف السعر الجديد مع تاريخ بدايته والقراءات القديمة بتضل على السعر القديم.</p>
+    <p class="muted" style="margin-top:0">السعر اللي بياخده صاحب المولد عن كل كيلو. إذا تغيّر، أضف السعر الجديد مع تاريخ بدايته والقراءات القديمة بتضل على السعر القديم.</p>
     <div class="field"><label>السعر</label><input class="inp big" id="pv" inputmode="decimal" value="${C.price || ''}"></div>
     ${first ? '' : `<div class="field"><label>ابتداءً من</label><input class="inp" id="pf" type="date" value="${todayStr()}"></div>`}
     <button class="btn primary block" id="psv">حفظ السعر</button>
@@ -499,12 +507,13 @@ function priceSheet() {
     const v = toNum($('#pv', body).value);
     if (!v) return toast('اكتب السعر');
     const from = first ? '2000-01-01' : $('#pf', body).value;
-    D.prices = D.prices.filter(p => p.from !== from); D.prices.push({ from, price: v });
+    D.prices = D.prices.filter(p => p.from !== from); D.prices.push({ from, price: v, t: Date.now() });
     save(); closeSheet(); toast('تم حفظ السعر');
   };
   body.addEventListener('click', e => {
     const b = e.target.closest('[data-delprice]'); if (!b) return;
     if (!confirm('حذف هذا السعر؟')) return;
+    D.prices.filter(p => p.from === b.dataset.delprice).forEach(p => D.deleted.push('price:' + p.from + ':' + Date.now()));
     D.prices = D.prices.filter(p => p.from !== b.dataset.delprice); save(); priceSheet();
   });
 }
@@ -522,14 +531,14 @@ function appliancesSheet() {
     const rows = D.appliances.map((a, i) => {
       const k = a.on ? a.watts * a.hours * a.count / 1000 : 0; total += k;
       return `<div class="item" data-i="${i}"><button class="switch ${a.on ? 'on' : ''}" data-f="on"></button>
-        <div class="main"><div class="t1">${esc(a.name)}</div><div class="t2">${N(fmt(k, 2))} ك.و.س باليوم</div></div>
+        <div class="main"><div class="t1">${esc(a.name)}</div><div class="t2">${N(fmt(k, 2))} كيلو باليوم</div></div>
         <div style="display:grid;grid-template-columns:repeat(3,auto);gap:4px;text-align:center;font-size:10.5px;color:var(--muted)">
           <input class="small-inp" style="width:56px" data-f="watts" inputmode="decimal" value="${a.watts}"><input class="small-inp" style="width:44px" data-f="hours" inputmode="decimal" value="${a.hours}"><input class="small-inp" style="width:36px" data-f="count" inputmode="numeric" value="${a.count}">
           <span>واط</span><span>ساعة</span><span>عدد</span></div></div>`;
     }).join('');
     const month = total * 30;
     body.innerHTML = `<div class="card hero" style="padding:16px"><div class="lbl">التقدير الشهري لأجهزتك</div><div class="big" style="font-size:32px">${mH(month * C.price)}</div>
-      <div class="meta">${N(fmt(total, 1))} ك.و.س باليوم · ${N(fmt(month, 0))} بالشهر${C.avg > 0 ? ' · استهلاكك الفعلي ' + N(fmt(C.avg, 1)) + ' باليوم' : ''}</div></div>
+      <div class="meta">${N(fmt(total, 1))} كيلو باليوم · ${N(fmt(month, 0))} بالشهر${C.avg > 0 ? ' · استهلاكك الفعلي ' + N(fmt(C.avg, 1)) + ' باليوم' : ''}</div></div>
       <p class="muted">عدّل الواط وساعات التشغيل باليوم حسب بيتك. الثلاجة بتشتغل وبتطفي، فاحسب ساعات تشغيل الماتور الفعلية (تقريباً 8 إلى 12 ساعة).</p>
       <div class="list appl">${rows}</div>
       <div class="row-btns"><input class="inp" id="an" placeholder="اسم جهاز جديد" maxlength="20"><button class="btn" id="aadd" style="flex:0 0 auto"><svg><use href="#i-plus"/></svg></button></div>`;
@@ -551,15 +560,7 @@ function appliancesSheet() {
 }
 
 // ---------------------------------------------------------------- النسخ الاحتياطي والربط مع الويندوز
-function exportJson() {
-  return JSON.stringify({
-    app: 'GeneratorBook', version: 1, exported: new Date().toISOString(),
-    readings: D.readings.map(r => ({ date: r.date, value: r.value })),
-    payments: D.payments.map(p => ({ date: p.date, amount: p.amount, note: p.note || '' })),
-    prices: D.prices.map(p => ({ from: p.from, price: p.price })),
-    settings: { currency: D.settings.currency, reminderDays: D.settings.reminderDays, unusualPercent: D.settings.unusualPercent, monthlyBudget: D.settings.monthlyBudget },
-  }, null, 1);
-}
+function exportJson() { return JSON.stringify(Object.assign({ exported: new Date().toISOString() }, toDoc()), null, 1); }
 async function exportData() {
   const name = 'دفتر-المولد-' + todayStr() + '.json';
   const file = new File([exportJson()], name, { type: 'application/json' });
@@ -570,21 +571,12 @@ async function exportData() {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-/** دمج نسخة: يضيف الناقص بدون ما يحذف شي. */
+/** دمج نسخة (ملف أو من المزامنة): يضيف الناقص ويطبّق الحذف. يرجع عدد السجلات الجديدة. */
 function mergeData(o) {
   if (!o || o.app !== 'GeneratorBook') throw new Error('bad');
-  let added = 0;
-  const rk = new Set(D.readings.map(r => r.date + '|' + r.value));
-  for (const r of o.readings || []) if (!rk.has(r.date + '|' + r.value)) { D.readings.push({ id: uid(), date: r.date, value: +r.value }); added++; }
-  const pk = new Set(D.payments.map(p => p.date + '|' + p.amount + '|' + (p.note || '')));
-  for (const p of o.payments || []) if (!pk.has(p.date + '|' + p.amount + '|' + (p.note || ''))) { D.payments.push({ id: uid(), date: p.date, amount: +p.amount, note: p.note || '' }); added++; }
-  for (const p of o.prices || []) {
-    const ex = D.prices.find(x => x.from === p.from);
-    if (!ex) { D.prices.push({ from: p.from, price: +p.price }); added++; } else ex.price = +p.price;
-  }
-  if (o.settings && !D.readings.length) Object.assign(D.settings, o.settings);
-  save();
-  return added;
+  const before = D.readings.length + D.payments.length;
+  applyDoc(mergeDocs(toDoc(), o));
+  return Math.max(0, D.readings.length + D.payments.length - before);
 }
 $('#importInput').addEventListener('change', async e => {
   const f = e.target.files[0]; e.target.value = ''; if (!f) return;
